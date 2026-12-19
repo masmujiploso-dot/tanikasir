@@ -71,7 +71,7 @@ var API = {
         if (er.code === 'AUTH_REQUIRED' && action !== 'auth.login' && !akunLain) Sesi.berakhir(er.message);
         throw new ApiError(er.code, er.message, er.fields);
       }
-      if (!BACA[action] && action !== 'batch') Data.setelahTulis(o.sesudah, res.sesudah);
+      if (!BACA[action] && action !== 'batch') Data.setelahTulis(o.sesudah, res.sesudah, o.latar);
       return o.lengkap ? res : res.data;
     }, function (err) {
       if (!o.diam) Muat.selesai();
@@ -126,7 +126,10 @@ var Data = {
     var pl = segarkan ? Object.assign({}, p, { _fresh: true }) : p;
     var pr = this._antre(a, pl, latar).then(function (d) {
       delete self.inflight[k];
-      if (ep !== self.epoch && latar) return d;
+      if (ep !== self.epoch && latar) {                                 // hasil latar dari sebelum TULIS dibuang; bila data masih wajib-baru, ambil ulang sekali di latar
+        var e0 = self.c[k]; if (e0 && e0.tulis && (self.ulang = self.ulang || {})[k] !== self.epoch) { self.ulang[k] = self.epoch; setTimeout(function () { if (!self.inflight[k]) self._jaringan(a, p, k, true); }, 0); }
+        return d;
+      }
       var lama = self.c[k], hh = hashData(d);
       self.c[k] = { d: d, t: Date.now(), h: hh };
       self.simpanSesi();
@@ -160,9 +163,9 @@ var Data = {
       })(paket);
     }
   },
-  setelahTulis: function (minta, hasil) {
+  setelahTulis: function (minta, hasil, latar) {                    // latar: tulis dari antrean/sinkron → cukup segarkan di belakang (SWR)
     this.epoch++; var c = this.c, self = this;
-    Object.keys(c).forEach(function (k) { c[k].basi = true; c[k].tulis = true; });
+    Object.keys(c).forEach(function (k) { c[k].basi = true; if (!latar) c[k].tulis = true; });
     (hasil || []).forEach(function (r, i) { var q = minta && minta[i]; if (r && r.ok && q) self.c[self.kunci(q[0], q[1])] = { d: r.data, t: Date.now(), h: hashData(r.data) }; });
     this.simpanSesi();
   },
@@ -172,7 +175,7 @@ var Data = {
     if (segera) f(); else if (window.requestIdleCallback) requestIdleCallback(f, { timeout: 2500 }); else setTimeout(f, 900);
   },
   simpanSesi: debounce(function () { try { var o = {}; Object.keys(Data.c).sort(function (a, b) { return Data.c[b].t - Data.c[a].t; }).slice(0, 30).forEach(function (k) { o[k] = Data.c[k]; }); sessionStorage.setItem('swr_' + Sesi.uid(), JSON.stringify(o)); } catch (e) { } }, 1200),
-  pulihkanSesi: function () { try { var o = JSON.parse(sessionStorage.getItem('swr_' + Sesi.uid()) || '{}'); Object.keys(o).forEach(function (k) { o[k].basi = true; Data.c[k] = o[k]; }); } catch (e) { } }
+  pulihkanSesi: function () { try { var o = JSON.parse(sessionStorage.getItem('swr_' + Sesi.uid()) || '{}'); Object.keys(o).forEach(function (k) { o[k].basi = true; delete o[k].tulis; Data.c[k] = o[k]; }); } catch (e) { } }   // F5: tampil seketika, disegarkan di latar
 };
 function Q(a, p, o) { return Data.ambil(a, p, o); }       // baca
 function T(a, p, o) {                                       // tulis: data halaman aktif ikut dibaca di eksekusi yang sama (1 panggilan)

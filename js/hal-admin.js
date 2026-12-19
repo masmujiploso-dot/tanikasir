@@ -82,7 +82,7 @@ Router.daftar('pengaturan', {
   muat: function () { return [['pengaturan.get', {}], ['pengguna.list', {}]]; },
   render: function (ctx) {
     var st = HST.pengaturan = HST.pengaturan || { tab: 'toko' }; if (ctx.q.tab) st.tab = ctx.q.tab;
-    var bar = '<div class="chips no-scroll" style="margin:4px 0 22px">' + TAB_SET.map(function (t) { return '<a class="chip' + (st.tab === t[0] ? ' aktif' : '') + '" href="#/pengaturan?tab=' + t[0] + '">' + ikon(t[2], 'ik-s') + t[1] + '</a>'; }).join('') + '</div>';
+    var bar = SubMenu.bar(SubMenu.dd('pengaturan', st.tab, { label: 'Menu pengaturan' }));
     var kepala = function (kanan) { return '<header class="kepala"><a class="tbl-ikon polos" href="#/profil" aria-label="Kembali">' + ikon('kembali') + '</a><div class="judul">Pengaturan</div><div class="aksi">' + (kanan || '') + '</div></header>' +
       '<div class="isi-hal"><div class="judul-hal"><div><h1 class="hanya-desktop" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:32px;line-height:40px">Pengaturan Toko &amp; Sistem <span class="stat stat-lime-l" style="font-size:13px">Khusus Owner</span></h1><p>Kelola identitas toko, QRIS statis, template nota, dan hak akses pengguna (Khusus Owner)</p></div><div class="hanya-desktop">' + (kanan || '') + '</div></div>' + bar; };
     var R = { toko: setToko, pengguna: setPengguna, pelanggan: setPelanggan, promo: setPromo, struk: setStruk, notif: setNotif, dokumen: setDokumen, data: setData }[st.tab] || window['setTab_' + st.tab] || setToko;

@@ -367,7 +367,7 @@ Router.daftar('kategori', {
       ctx.el.innerHTML = '<header class="kepala"><a class="tbl-ikon" href="' + (kat ? '#/kategori' : '#/' + App.halamanAwal()) + '" aria-label="Kembali">' + ikon('kembali') + '</a><div class="judul tengah">' + h(kat || 'Kategori') + '</div><div class="aksi">' + App.tombolKepala() + '</div></header>' +
         '<div class="isi-hal"><div class="judul-hal hanya-desktop"><div><h1>' + h(kat || 'Kategori') + '</h1><p>Telusuri produk per kategori, cek harga dan stok.</p></div></div>' +
         '<div style="padding-top:18px" class="hanya-mobile"></div><label class="cari"><span class="layar-pembaca">Cari</span>' + ikon('cari') + '<input id="k-q" placeholder="Cari produk, SKU, atau merek..." value="' + h(st.q) + '" autocomplete="off"><button class="tbl-scan" type="button" data-scan aria-label="Scan barcode">' + ikon('scan') + '</button></label>' +
-        '<div class="chips no-scroll" style="margin-top:18px"><a class="chip garis' + (kat ? '' : ' aktif') + '" href="#/kategori">Semua Kategori</a>' + d.kategori.map(function (k) { return '<a class="chip garis' + (kat === k.nama ? ' aktif' : '') + '" href="#/kategori/' + encodeURIComponent(k.nama) + '">' + h(k.nama) + '</a>'; }).join('') + '</div>' +
+        '<div style="margin-top:16px">' + SubMenu.bar(SubMenu.dd('kategori', kat, { label: 'Pilih kategori' })) + '</div>' +
         '<div class="bagian" id="k-isi">' + isiGrid() + '</div></div>';
       ctx.on('input', '#k-q', debounce(function (e) { st.q = e.target.value; $('#k-isi', ctx.el).innerHTML = isiGrid(); }, 120));
       pasangAksiKatalog(ctx, list);

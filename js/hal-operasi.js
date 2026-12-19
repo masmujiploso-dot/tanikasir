@@ -19,7 +19,8 @@ Router.daftar('pesanan', {
   render: function (ctx) {
     var st = HST.pesanan = HST.pesanan || { tab: 'online', status: '', q: '' }; if (ctx.q.tab) st.tab = ctx.q.tab;
     if (Sesi.peran() === 'GUDANG') st.tab = 'online';
-    var tabs = Sesi.peran() !== 'GUDANG' ? '<div class="segmen" style="margin:16px 0 4px"><button class="' + (st.tab === 'online' ? 'aktif' : '') + '" data-tab="online">' + ikon('truk', 'ik-s') + 'Pesanan Online</button><button class="' + (st.tab === 'riwayat' ? 'aktif' : '') + '" data-tab="riwayat">' + ikon('riwayat', 'ik-s') + 'Riwayat Nota</button></div>' : '';
+    var ddPesanan = SubMenu.DEF.pesanan().length > 1 ? SubMenu.dd('pesanan', st.tab, { label: 'Menu pesanan' }) : '';
+    var tabs = ddPesanan ? SubMenu.bar(ddPesanan) : '';
     var kanan = '<button class="tbl-ikon polos" data-cari-tog aria-label="Cari">' + ikon('cari') + '</button><a class="tbl-ikon polos" href="#/piutang" aria-label="Piutang">' + ikon('dompet') + '</a>';
     if (st.tab === 'riwayat') return renderRiwayat(ctx, st, tabs, kanan);
     return Q('pesanan.list', {}).then(function (list) {
@@ -35,9 +36,9 @@ Router.daftar('pesanan', {
         }).join('') + '</div>';
       };
       ctx.el.innerHTML = kepalaHal('Pesanan Online', '#/' + App.halamanAwal(), kanan, { judulD: 'Pesanan', sub: 'Pesanan online dari katalog publik & riwayat nota kasir.', kananD: '' }) +
-        '<div class="isi-hal">' + tabs + '<label class="cari" id="ps-cari" style="margin-top:14px;height:52px"' + (st.q ? '' : ' hidden') + '>' + ikon('cari') + '<input id="ps-q" placeholder="Cari no pesanan / pembeli" value="' + h(st.q) + '"></label>' +
-        '<div class="chips no-scroll" style="margin:16px 0 18px">' + statusL.map(function (s) { var n = s ? list.filter(function (x) { return x.status === s; }).length : list.length; return '<button class="chip' + (st.status === s ? ' aktif' : '') + '" data-status="' + h(s) + '">' + (s || 'Semua') + (n && s ? ' · ' + n : '') + '</button>'; }).join('') + '</div><div id="ps-isi">' + isi() + '</div></div>';
-      ctx.on('click', '[data-status]', function (e, b) { st.status = b.getAttribute('data-status'); $$('[data-status]', ctx.el).forEach(function (x) { x.classList.toggle('aktif', x === b); }); $('#ps-isi', ctx.el).innerHTML = isi(); });
+        '<div class="isi-hal">' + SubMenu.bar(ddPesanan + SubMenu.saring(statusL.map(function (s) { var n = s ? list.filter(function (x) { return x.status === s; }).length : list.length; return { k: s, l: s || 'Semua status', n: n, ik: { 'Menunggu Verifikasi': 'dompet', 'Menunggu Bayar': 'jam', 'Dikemas': 'paket', 'Dikirim': 'truk', 'Menunggu Pembayaran': 'jamPasir', 'Selesai': 'cekBulat', 'Dibatalkan': 'tutup' }[s] || 'pesanan', attr: 'data-status="' + h(s) + '"' }; }), st.status, { label: 'Status pesanan' })) +
+        '<label class="cari" id="ps-cari" style="margin:0 0 16px;height:52px"' + (st.q ? '' : ' hidden') + '>' + ikon('cari') + '<input id="ps-q" placeholder="Cari no pesanan / pembeli" value="' + h(st.q) + '"></label><div id="ps-isi">' + isi() + '</div></div>';
+      ctx.on('click', '[data-status]', function (e, b) { st.status = b.getAttribute('data-status'); $('#ps-isi', ctx.el).innerHTML = isi(); });
       ctx.on('click', '[data-cari-tog]', function () { var c = $('#ps-cari', ctx.el); c.hidden = !c.hidden; if (!c.hidden) c.querySelector('input').focus(); });
       ctx.on('input', '#ps-q', debounce(function (e) { st.q = e.target.value; $('#ps-isi', ctx.el).innerHTML = isi(); }, 150));
       ctx.on('click', '[data-pesanan]', function (e, b) { lembarPesanan(list.filter(function (x) { return x.id === b.getAttribute('data-pesanan'); })[0], ctx); });
@@ -170,7 +171,7 @@ function lembarRiwayatPiutang(id, ctx) {
  * STOK & GUDANG
  * ================================================================ */
 Router.daftar('stok', {
-  judul: 'Stok & Gudang', nav: function () { return Sesi.peran() === 'GUDANG' ? (Router.kini && Router.kini.q.tab === 'masuk' ? 'masuk' : 'stok') : 'kategori'; }, navD: 'stok',
+  judul: 'Stok & Gudang', nav: function () { return Sesi.peran() === 'GUDANG' ? (Router.kini && Router.kini.q.tab === 'masuk' ? 'masuk' : 'stok') : 'profil'; }, navD: 'stok',
   muat: function () { return [['stok.list', {}]]; },
   render: function (ctx) {
     var st = HST.stok = HST.stok || { tab: 'stok', q: '', f: '' }; if (ctx.q.tab) st.tab = ctx.q.tab; if (ctx.q.f) st.f = ctx.q.f;
@@ -183,7 +184,7 @@ Router.daftar('stok', {
       var d = res[0], pl = res[1];
       var kepala = '<header class="kepala"><a class="tbl-ikon polos" href="#/' + App.halamanAwal() + '" aria-label="Kembali">' + ikon('kembali') + '</a><div class="judul">Stok &amp; Gudang</div>' + tombolMasuk + '</header>' +
         '<div class="isi-hal hanya-desktop"><div class="judul-hal"><div><h1>Stok &amp; Gudang</h1><p>Batch, kedaluwarsa, barang masuk, opname, dan riwayat mutasi.</p></div>' + tombolMasuk + '</div></div>';
-      var bar = '<div class="chips no-scroll" style="margin:18px 0">' + tabs.map(function (t) { return '<a class="chip' + (st.tab === t[0] ? ' aktif' : '') + '" href="#/stok?tab=' + t[0] + '" style="height:48px;font-size:17px;padding:0 24px">' + t[1] + '</a>'; }).join('') + '</div>';
+      var bar = SubMenu.bar(SubMenu.dd('stok', st.tab, { label: 'Menu stok & gudang' }));
       var isi = '';
       if (st.tab === 'mutasi') isi = tabMutasi(d, st);
       else if (st.tab === 'produk') isi = tabProduk(pl, st);
