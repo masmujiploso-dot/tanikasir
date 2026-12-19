@@ -57,18 +57,18 @@ var API = {
   token: '', putus: false, lastMs: 0, versiServer: '',
   panggil: function (action, payload, o) {
     o = o || {};
-    var self = this, req = { action: action, token: this.token, payload: payload || {} };
+    var self = this, akunLain = o.token !== undefined, req = { action: action, token: akunLain ? o.token : this.token, payload: payload || {} };   // o.token: sesi pelanggan
     if (o.sesudah) req.payload._sesudah = o.sesudah;
     if (!o.diam) Muat.mulai();
     return this._kirim(req, o, 0).then(function (res) {
       if (!o.diam) Muat.selesai();
-      if (res.tokenBaru) { self.token = res.tokenBaru; Sesi.simpanToken(res.tokenBaru); }
+      if (res.tokenBaru) { if (akunLain) { if (o.saatTokenBaru) o.saatTokenBaru(res.tokenBaru); } else { self.token = res.tokenBaru; Sesi.simpanToken(res.tokenBaru); } }
       if (res.ms != null) self.lastMs = res.ms;
       if (res.v) self.versiServer = res.v;
       if (res.nq > 0) kurasNotif();
       if (!res.ok) {
         var er = res.error || {};
-        if (er.code === 'AUTH_REQUIRED' && action !== 'auth.login') Sesi.berakhir(er.message);
+        if (er.code === 'AUTH_REQUIRED' && action !== 'auth.login' && !akunLain) Sesi.berakhir(er.message);
         throw new ApiError(er.code, er.message, er.fields);
       }
       if (!BACA[action] && action !== 'batch') Data.setelahTulis(o.sesudah, res.sesudah);
@@ -168,7 +168,7 @@ var Data = {
   },
   hapusSemua: function () { this.c = {}; this.inflight = {}; this.epoch++; try { sessionStorage.removeItem('swr_' + Sesi.uid()); } catch (e) { } },
   prefetch: function (daftar, segera) {
-    var self = this, f = function () { daftar.forEach(function (x) { var k = self.kunci(x[0], x[1]); if (!self.c[k] && !self.inflight[k]) self._jaringan(x[0], x[1] || {}, k, true); }); };
+    var self = this, f = function () { daftar.forEach(function (x) { var k = self.kunci(x[0], x[1]); if ((!self.c[k] || self.c[k].tulis) && !self.inflight[k]) self._jaringan(x[0], x[1] || {}, k, true); }); };
     if (segera) f(); else if (window.requestIdleCallback) requestIdleCallback(f, { timeout: 2500 }); else setTimeout(f, 900);
   },
   simpanSesi: debounce(function () { try { var o = {}; Object.keys(Data.c).sort(function (a, b) { return Data.c[b].t - Data.c[a].t; }).slice(0, 30).forEach(function (k) { o[k] = Data.c[k]; }); sessionStorage.setItem('swr_' + Sesi.uid(), JSON.stringify(o)); } catch (e) { } }, 1200),
@@ -192,7 +192,7 @@ var Sesi = {
   bootTersimpan: function () { return bacaSesiS('boot_' + this.uid(), null); },
   muatBoot: function () { return API.panggil('auth.boot', {}).then(function (b) { Sesi.terapkanBoot(b); return b; }); },
   hapus: function () { try { localStorage.removeItem('tk_sesi'); sessionStorage.removeItem('boot_' + this.uid()); } catch (e) { } Data.hapusSemua(); API.token = ''; this.me = null; this.boot = null; HST = {}; },
-  berakhir: function (pesan) { if (!this.me) return; this.hapus(); Toast.tampil(pesan || 'Sesi berakhir. Silakan masuk kembali.', 'galat'); location.hash = '#/masuk'; },
+  berakhir: function (pesan) { if (!this.me) return; this.hapus(); Toast.tampil(pesan || 'Sesi berakhir. Silakan masuk kembali.', 'galat'); location.hash = '#/staf'; },
   peran: function () { return this.me ? this.me.peran : ''; },
   boleh: function (peran) { return !peran || peran.indexOf(this.peran()) >= 0; }
 };
@@ -309,7 +309,7 @@ var Router = {
     opsi = opsi || {};
     var r = this.parse(), def = Halaman[r.id];
     if (!def) { location.replace('#/' + App.halamanAwal()); return; }
-    if (!def.publik && !Sesi.me) { location.replace('#/masuk'); return; }
+    if (!def.publik && !Sesi.me) { location.replace('#/staf'); return; }
     if (def.peran && !Sesi.boleh(def.peran)) { Toast.tampil('Menu ini tidak tersedia untuk peran Anda.', 'galat'); location.replace('#/' + App.halamanAwal()); return; }
     var my = ++this.seq, self = this;
     if (!opsi.diam && window.Keranjang) Keranjang.dengar(null);      // pendengar keranjang milik halaman lama dilepas

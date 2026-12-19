@@ -116,5 +116,38 @@ var Hitung = (function () {
     return n === 0 ? 'nol' : t(n).replace(/\s+/g, ' ').trim();
   }
 
-  return { terbilang: terbilang, bulat: bulat, hargaSatuan: hargaSatuan, diskonBerlaku: diskonBerlaku, nilaiDiskon: nilaiDiskon, cariSatuan: cariSatuan, keranjang: keranjang, pembayaran: pembayaran };
+  /* ---------- Nomor nota otomatis (dipakai server & perangkat kasir offline; harus identik) ---------- */
+  function duaDigit(n) { return (n < 10 ? '0' : '') + n; }
+  function periodeNota(reset, d, ulang) {
+    var y = d.getFullYear(), m = duaDigit(d.getMonth() + 1), t = duaDigit(d.getDate());
+    var p = reset === 'tidak' ? 'all' : reset === 'tahunan' ? String(y) : reset === 'bulanan' ? y + m : y + m + t;
+    return p + '#' + (Number(ulang) || 0);
+  }
+  /* cfg: { format, lebar, mulai }, kode: kode kasir (K1), d: Date, n: urutan dalam periode (1, 2, …) */
+  function nomorNota(cfg, kode, d, n) {
+    var lebar = Math.min(8, Math.max(2, Number(cfg.lebar) || 3)), no = String((Number(cfg.mulai) || 1) + n - 1);
+    while (no.length < lebar) no = '0' + no;
+    var y = d.getFullYear(), m = duaDigit(d.getMonth() + 1), t = duaDigit(d.getDate());
+    return String(cfg.format || 'TRX-{TGL}-{KASIR}-{NO}').replace(/\{TGL\}/g, y + m + t).replace(/\{THN\}/g, y).replace(/\{BLN\}/g, m).replace(/\{HR\}/g, t)
+      .replace(/\{KASIR\}/g, kode || 'K0').replace(/\{NO\}/g, no).replace(/[^A-Za-z0-9\/._-]/g, '');
+  }
+  /* ---------- Ongkos kirim sesuai jarak (server menghitung ulang; klien hanya pratinjau) ---------- */
+  function jarakLurusKm(a, b) {
+    var R = 6371, rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+    var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+  }
+  /* o: { dasar, km_dasar, per_km, maks_km, gratis_min, bulat } → { ongkir, bisa } */
+  function ongkir(o, km, subtotal) {
+    km = Math.max(0, Number(km) || 0);
+    var maks = Number(o.maks_km) || 0; if (maks && km > maks) return { ongkir: 0, bisa: false };
+    var biaya = Number(o.dasar) || 0, lebih = km - (Number(o.km_dasar) || 0);
+    if (lebih > 0) biaya += Math.ceil(lebih) * (Number(o.per_km) || 0);
+    var b = Number(o.bulat) || 0; if (b > 0) biaya = Math.ceil(biaya / b) * b;
+    if (Number(o.gratis_min) > 0 && Number(subtotal) >= Number(o.gratis_min)) biaya = 0;
+    return { ongkir: Math.round(biaya), bisa: true };
+  }
+
+  return { terbilang: terbilang, bulat: bulat, hargaSatuan: hargaSatuan, diskonBerlaku: diskonBerlaku, nilaiDiskon: nilaiDiskon, cariSatuan: cariSatuan, keranjang: keranjang, pembayaran: pembayaran,
+    periodeNota: periodeNota, nomorNota: nomorNota, jarakLurusKm: jarakLurusKm, ongkir: ongkir };
 })();

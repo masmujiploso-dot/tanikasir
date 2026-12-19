@@ -7,7 +7,8 @@
 var CC = (function () {
   'use strict';
   var A = {};                                    // registry aksi: { roles, tulis, publik, fn, sebelum, setelah }
-  var VERSI = '1.0.0';
+  var VERSI = '1.1.0';
+  var HOOK = {};                                 // titik sambung modul tambahan (logika-plus.js)
   var PERAN = { OWNER: 'OWNER', KASIR: 'KASIR', GUDANG: 'GUDANG' };
   var SEMUA = ['OWNER', 'KASIR', 'GUDANG'];
   var SESI_JAM = 12;
@@ -204,7 +205,8 @@ var CC = (function () {
     if (!a) return gagal('NOT_FOUND', 'Aksi tidak dikenal: ' + req.action);
     var p = req.payload || {}, sesi = {}, u = null;
     try {
-      if (!a.publik) {
+      if (a.publik) { if (req.token) u = verifikasiToken(req.token, sesi); }
+      else {
         u = verifikasiToken(req.token, sesi);
         if (!u) return gagal('AUTH_REQUIRED', 'Sesi berakhir. Silakan masuk kembali.');
         if (a.roles && a.roles.indexOf(u.peran) < 0) return gagal('FORBIDDEN', 'Peran Anda tidak memiliki akses untuk aksi ini.');
@@ -261,9 +263,14 @@ var CC = (function () {
   function stokProduk(id) { var t = 0; (petaBatch()[id] || []).forEach(function (b) { t += num(b.jumlah_sisa); }); return t; }
 
   /* Potong stok FIFO; mengembalikan HPP total. Melempar galat bila stok kurang. */
-  function potongStok(ctx, kodeProduk, jumlahDasar, ref, namaProduk) {
+  function potongStok(ctx, kodeProduk, jumlahDasar, ref, namaProduk, paksa) {
     var bs = urutFifo((petaBatch()[kodeProduk] || []).filter(function (b) { return num(b.jumlah_sisa) > 0; }));
     var ada = 0; bs.forEach(function (b) { ada += num(b.jumlah_sisa); });
+    if (paksa && ada + 1e-9 < jumlahDasar) {                       // catat kekurangan; jumlah yang tersedia tetap dipotong
+      var kurangQ = Math.round((jumlahDasar - ada) * 1000) / 1000;
+      db().insert('Mutasi_Stok', [{ id: uid('MUT'), tanggal: waktu(ctx.now), kode_produk: kodeProduk, kode_batch: '', jenis: 'kurang', jumlah: -kurangQ, ref: ref, catatan: 'Terjual melebihi stok tercatat (nota offline/instan). Cek & opname.', user: ctx.u ? ctx.u.nama : '' }]);
+      jumlahDasar = ada;
+    }
     if (ada + 1e-9 < jumlahDasar) throw galat('STOK', 'Stok ' + (namaProduk || kodeProduk) + ' tidak cukup. Tersedia ' + (Math.round(ada * 100) / 100) + ', dibutuhkan ' + (Math.round(jumlahDasar * 100) / 100) + ' (satuan dasar).');
     var sisa = jumlahDasar, hpp = 0, mut = [];
     for (var i = 0; i < bs.length && sisa > 1e-9; i++) {
@@ -330,6 +337,7 @@ var CC = (function () {
       pelanggan: { id: t.id_pelanggan || '', nama: str(t.nama_pelanggan) || 'Umum', hp: pel ? str(pel.no_hp) : '', alamat: pel ? str(pel.alamat) : '', kelompok: pel ? str(pel.kelompok) : '' },
       items: items.map(function (i) { return { kode_produk: i.kode_produk, nama: str(i.nama_produk), satuan: str(i.satuan), qty: num(i.qty), harga: num(i.harga), diskon_item: num(i.diskon_item), subtotal: num(i.subtotal) }; }),
       subtotal: num(t.subtotal), diskon: num(t.diskon), total: num(t.total), dibayar: num(t.dibayar), kembalian: num(t.kembalian), diskon_info: dinfo,
+      ongkir: num(t.ongkir), biaya_layanan: num(t.biaya_layanan), total_retur: num(t.total_retur), no_offline: str(t.no_offline),
       pembayaran: bayar.map(function (b) { return { metode: b.metode, nominal: num(b.nominal), no_referensi: str(b.no_referensi), bukti: str(b.link_bukti_drive) }; }),
       piutang: piu ? { id: piu.id, sisa: num(piu.sisa), total: num(piu.total_tagihan), jatuh_tempo: str(piu.tgl_jatuh_tempo), status: piu.status } : null,
       kode_verifikasi: str(t.kode_verifikasi), url_verifikasi: urlVerifikasi(s, t.no_nota, t.kode_verifikasi), catatan: str(t.catatan), alasan_batal: str(t.alasan_batal)
@@ -369,7 +377,7 @@ var CC = (function () {
   function shiftAktif(u) { return semua('Shift_Kasir').filter(function (s) { return s.kasir === u.id && s.status === 'Buka'; })[0] || null; }
   function lencana(u) {
     var today = hari(), b = { pesanan: 0, piutang_tempo: 0, stok_menipis: 0, segera_exp: 0, notif: [] };
-    b.pesanan = semua('Pesanan_Online').filter(function (x) { return x.status === 'Menunggu Bayar' || x.status === 'Dikemas'; }).length;
+    b.pesanan = semua('Pesanan_Online').filter(function (x) { return x.status === 'Menunggu Verifikasi' || x.status === 'Menunggu Bayar' || x.status === 'Dikemas'; }).length;
     if (u.peran !== 'GUDANG') {
       var pt = semua('Piutang').filter(function (x) { return (x.status === 'Belum Lunas' || x.status === 'Sebagian') && str(x.tgl_jatuh_tempo) && selisihHari(x.tgl_jatuh_tempo, today) <= 3; });
       b.piutang_tempo = pt.length;
@@ -383,6 +391,7 @@ var CC = (function () {
       if (b.segera_exp) b.notif.push({ jenis: 'exp', judul: b.segera_exp + ' produk segera kedaluwarsa', isi: '≤ 30 hari lagi', link: '#/stok?tab=batch' });
     }
     if (b.pesanan) b.notif.unshift({ jenis: 'pesanan', judul: 'Pesanan online baru', isi: b.pesanan + ' pesanan menunggu diproses', link: '#/pesanan' });
+    if (HOOK.lencana) HOOK.lencana(u, b);
     return b;
   }
   aksi('auth.boot', { roles: SEMUA, fn: function (ctx) {
@@ -404,9 +413,13 @@ var CC = (function () {
    * ================================================================== */
   aksi('produk.list', { roles: SEMUA, fn: function (ctx, p) {
     var list = produkLengkap({ semua: ctx.u.peran !== 'KASIR' && p.semua });
-    var batas = hari(), dari = tambahHari(batas, -30), laku = {};
-    semua('Transaksi').forEach(function (t) { if (t.status !== 'Batal' && t.status !== 'Dibatalkan' && str(t.tanggal).slice(0, 10) >= dari) laku[t.id] = 1; });
-    var jual = {}; semua('Transaksi_Item').forEach(function (i) { if (laku[i.no_nota]) jual[i.kode_produk] = (jual[i.kode_produk] || 0) + num(i.qty) * (num(i.isi) || 1); });
+    var batas = hari(), dari = tambahHari(batas, -30), laku = {}, kunciLaku = 'laku30_' + batas, jual = jsonP(E().cacheGet(kunciLaku), null);
+    if (!jual) {                                                       // agregat harian: dihitung sekali per hari, bukan setiap permintaan
+      jual = {};
+      semua('Transaksi').forEach(function (t) { if (t.status !== 'Batal' && t.status !== 'Dibatalkan' && str(t.tanggal).slice(0, 10) >= dari) laku[t.id] = 1; });
+      semua('Transaksi_Item').forEach(function (i) { if (laku[i.no_nota]) jual[i.kode_produk] = (jual[i.kode_produk] || 0) + num(i.qty) * (num(i.isi) || 1); });
+      try { E().cachePut(kunciLaku, JSON.stringify(jual), 21600); } catch (e) { }
+    }
     list.forEach(function (x) { x.terjual_30h = Math.round((jual[x.id] || 0) * 100) / 100; });
     var s = setelan(), urut = str(s.kategori_urut).split(',').map(str).filter(Boolean), kat = {};
     list.forEach(function (x) { if (x.kategori) kat[x.kategori] = (kat[x.kategori] || 0) + 1; });
@@ -561,10 +574,10 @@ var CC = (function () {
         }
       }
       // nomor nota unik (di dalam lock — F-08)
-      var no = 'TRX-' + E().fmt(ctx.now, 'yyyyMMdd') + '-' + pad(nomorBaru('TRX', E().fmt(ctx.now, 'yyyyMMdd')), 3);
-      var tgl = waktu(ctx.now), hppTotal = 0, itemRows = [];
+      var nn = HOOK.nomorNota ? HOOK.nomorNota(ctx, p) : { no: 'TRX-' + E().fmt(ctx.now, 'yyyyMMdd') + '-' + pad(nomorBaru('TRX', E().fmt(ctx.now, 'yyyyMMdd')), 3) }, no = nn.no;
+      var tgl = HOOK.waktuNota ? HOOK.waktuNota(ctx, p) : waktu(ctx.now), hppTotal = 0, itemRows = [], paksa = !!(p.instan || p.offline);
       h.baris.forEach(function (b) {
-        var hpp = potongStok(ctx, b.kode_produk, b.qty * b.isi, no, b.nama + ' (' + b.satuan + ')'); hppTotal += hpp;
+        var hpp = potongStok(ctx, b.kode_produk, b.qty * b.isi, no, b.nama + ' (' + b.satuan + ')', paksa); hppTotal += hpp;
         itemRows.push({ id: uid('ITM'), no_nota: no, kode_produk: b.kode_produk, nama_produk: b.nama, satuan: b.satuan, isi: b.isi, qty: b.qty, harga: b.harga, diskon_item: b.diskon_item, subtotal: b.subtotal, hpp: hpp });
       });
       var status = pb.kurang > 0 ? (pb.terbayar > 0 ? 'Sebagian' : 'Piutang') : 'Lunas';
@@ -572,7 +585,7 @@ var CC = (function () {
       var dinfo = { auto: h.diskon_auto, manual: h.diskon_manual, nota_auto: h.diskon_nota_auto, nota_manual: h.diskon_nota_manual, promo_nota: h.promo_nota, persen_manual: h.persen_manual, otorisasi: otorisasi ? otorisasi.nama : '' };
       db().insert('Transaksi', [{ id: no, no_nota: no, tanggal: tgl, kasir: u.id, nama_kasir: u.nama, id_pelanggan: idPel, nama_pelanggan: pel ? str(pel.nama) : 'Umum', tipe: 'offline',
         subtotal: h.bruto, diskon: h.total_diskon, total: h.total, dibayar: pb.tunai + pb.non_tunai, kembalian: pb.kembalian, status: status, shift_id: sh ? sh.id : '',
-        catatan: str(p.catatan).slice(0, 300), kode_verifikasi: kode, diskon_info: JSON.stringify(dinfo), klien_id: str(p.klien_id), alasan_batal: '' }]);
+        catatan: str(p.catatan).slice(0, 300), kode_verifikasi: kode, diskon_info: JSON.stringify(dinfo), klien_id: str(p.klien_id), alasan_batal: '', no_offline: str(nn.sementara || ''), ongkir: 0, biaya_layanan: 0, total_retur: 0 }]);
       db().insert('Transaksi_Item', itemRows);
       var payRows = bayar.map(function (b) {
         var nominal = b.metode === 'tunai' ? pb.tunai_dipakai : Math.round(num(b.nominal));
@@ -585,8 +598,8 @@ var CC = (function () {
       }
       if (p.hold_id && satu('Hold_Bill', p.hold_id)) db().update('Hold_Bill', p.hold_id, { data: '', nama: '_selesai_', total: 0 });
       if (pel && pel.no_hp) kirimNotif(ctx, 'TRANSAKSI_SELESAI', { nama: pel.nama, hp: pel.no_hp }, { nota: no, total: rp(h.total), link: urlVerifikasi(s, no, kode) }, no);
-      log(ctx, 'transaksi.simpan', { no: no, total: h.total, status: status, otorisasi: otorisasi ? otorisasi.nama : '', hpp: hppTotal });
-      return { no_nota: no, nota: bangunNota(no) };
+      log(ctx, 'transaksi.simpan', { no: no, total: h.total, status: status, otorisasi: otorisasi ? otorisasi.nama : '', hpp: hppTotal, instan: paksa ? 1 : 0 });
+      return { no_nota: no, nota: bangunNota(no), nota_seq: nn.seq || null, diganti: !!nn.diganti };
     } });
 
   aksi('transaksi.detail', { roles: SEMUA, fn: function (ctx, p) {
@@ -878,7 +891,8 @@ var CC = (function () {
       else { var n = r.nontunai[b.metode] = r.nontunai[b.metode] || { metode: b.metode, label: LABEL_METODE[b.metode] || b.metode, jumlah: 0, total: 0 }; n.jumlah++; n.total += num(b.nominal); r.total_nontunai += num(b.nominal); }
     });
     semua('Piutang').forEach(function (x) { var t = satu('Transaksi', x.no_nota); if (t && t.shift_id === sh.id && !batal[t.no_nota]) r.piutang += num(x.total_tagihan); });
-    r.saldo_awal = num(sh.saldo_awal); r.seharusnya = r.saldo_awal + r.tunai + r.cicilan_tunai;
+    r.retur_tunai = 0; (SKEMA.Retur ? semua('Retur') : []).forEach(function (x) { if (x.shift_id === sh.id && x.status !== 'Batal' && x.metode_refund === 'tunai') r.retur_tunai += num(x.refund_kas); });
+    r.saldo_awal = num(sh.saldo_awal); r.seharusnya = r.saldo_awal + r.tunai + r.cicilan_tunai - r.retur_tunai;
     r.nontunai = ['qris', 'ewallet', 'transfer'].map(function (k) { return r.nontunai[k] || { metode: k, label: LABEL_METODE[k], jumlah: 0, total: 0 }; });
     return r;
   }
@@ -1248,6 +1262,14 @@ var CC = (function () {
   return {
     A: A, handle: handle, verifikasiToken: verifikasiToken, terbitkanToken: terbitkanToken, SKEMA: SKEMA, KOLOM_TEKS: KOLOM_TEKS, TAB_TAMBAH: TAB_TAMBAH,
     EVENTS: EVENTS, STRUK_BAWAAN: STRUK_BAWAAN, PENGATURAN_BAWAAN: PENGATURAN_BAWAAN, seed: seed, versi: VERSI, rp: rp, hp08: hp08, hpValid: hpValid,
-    isiPesan: isiPesan, matriksNotif: matriksNotif, samaAman: samaAman, setelan: setelan, BIDANG_SISTEM: BIDANG_SISTEM, env: null
+    isiPesan: isiPesan, matriksNotif: matriksNotif, samaAman: samaAman, setelan: setelan, BIDANG_SISTEM: BIDANG_SISTEM, env: null, HOOK: HOOK,
+    _x: { A: A, aksi: aksi, galat: galat, gagal: gagal, num: num, str: str, jsonP: jsonP, pad: pad, waktu: waktu, hari: hari, tambahHari: tambahHari, keDate: keDate, selisihHari: selisihHari,
+      rp: rp, uid: uid, hp08: hp08, hpValid: hpValid, samaAman: samaAman, wajib: wajib, db: db, semua: semua, satu: satu, log: log, setelan: setelan, setelanPublik: setelanPublik,
+      fotoUrl: fotoUrl, terbitkanToken: terbitkanToken, verifikasiToken: verifikasiToken, cabutSesi: cabutSesi, cekPinOwner: cekPinOwner, produkLengkap: produkLengkap,
+      petaProdukHitung: petaProdukHitung, stokProduk: stokProduk, petaBatch: petaBatch, potongStok: potongStok, kembalikanStok: kembalikanStok, nomorBaru: nomorBaru, kodeVerifikasi: kodeVerifikasi,
+      urlVerifikasi: urlVerifikasi, kirimNotif: kirimNotif, penerimaOwner: penerimaOwner, bangunNota: bangunNota, shiftAktif: shiftAktif, lencana: lencana, menuPeran: menuPeran,
+      sisaPiutangPelanggan: sisaPiutangPelanggan, simpanPelanggan: simpanPelanggan, rekapShift: rekapShift, matriksNotif: matriksNotif, isiPesan: isiPesan, redaksi: redaksi,
+      SKEMA: SKEMA, KOLOM_TEKS: KOLOM_TEKS, TAB_TAMBAH: TAB_TAMBAH, PENGATURAN_BAWAAN: PENGATURAN_BAWAAN, PENGATURAN_PUBLIK: PENGATURAN_PUBLIK, EVENTS: EVENTS,
+      STRUK_BAWAAN: STRUK_BAWAAN, LABEL_METODE: LABEL_METODE, SEMUA: SEMUA, PERAN: PERAN, E: E, HOOK: HOOK }
   };
 })();

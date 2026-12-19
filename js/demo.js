@@ -85,8 +85,52 @@ var Demo = (function () {
       pindai: function () { return [{ kunci: 'PERIHAL', label: 'Perihal', tipe: 'teks' }, { kunci: 'CATATAN', label: 'Catatan', tipe: 'paragraf' }]; },
       render: function () { return { demo: true, url: '', fileId: '', hash: '' }; }
     },
-    logGalat: function (a, e) { if (typeof console !== 'undefined') console.error('[demo]', a, e); }
+    logGalat: function (a, e) { if (typeof console !== 'undefined') console.error('[demo]', a, e); },
+    /* --- modul v1.1 (simulasi peramban) --- */
+    geocode: function (alamat) {                                     // perkiraan lokasi dari teks alamat (demo, tanpa Google Maps)
+      var x = 0, s = String(alamat).toLowerCase(); for (var i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0;
+      var km = 2 + Math.abs(x % 1300) / 100, sudut = (Math.abs(x) % 360) * Math.PI / 180;
+      return { lat: -6.5714 + Math.sin(sudut) * km / 111, lng: 107.7587 + Math.cos(sudut) * km / 111 };
+    },
+    jarakRute: function () { return null; },
+    ai: {
+      siap: function () { return false; },                           // demo: CS menjawab dari pengetahuan toko (tanpa panggilan AI)
+      tanya: function () { throw new Error('Mode demo tanpa AI'); },
+      rute: function (n, ctx, p) { return aiDemo(n, p || {}); }
+    },
+    pg: {
+      buat: function (o) { return { ref: 'DEMO-' + o.id, url: '#/bayar-demo/' + o.id }; },
+      cek: function (ref) { return { status: PROPS['PGDEMO_' + ref] === 'PAID' ? 'PAID' : 'PENDING', jumlah: 0, kanal: 'simulasi' }; },
+      uji: function (cfg) { return { ok: true, pesan: 'Mode demo: koneksi ' + cfg.penyedia + ' disimulasikan.' }; }
+    },
+    urlWebhook: function () { return 'https://script.google.com/macros/s/…/exec?pg=1'; }
   };
+  /* Simulasi modul Penyedia AI untuk mode demo (kunci disimpan di peramban ini saja) */
+  var AI_DEMO = { gemini: ['Google Gemini', 'gemini', 'https://generativelanguage.googleapis.com/v1beta', 'https://aistudio.google.com/apikey', [['gemini-flash-latest', 'Flash terbaru (alias)', true], ['gemini-flash-lite-latest', 'Flash-Lite terbaru (alias)', true], ['gemini-3.8-flash', 'Gemini 3.8 Flash', true]]],
+    groq: ['Groq', 'openai', 'https://api.groq.com/openai/v1', 'https://console.groq.com/keys', [['openai/gpt-oss-120b', 'GPT-OSS 120B — teks saja', false], ['openai/gpt-oss-20b', 'GPT-OSS 20B — teks saja', false]]],
+    openrouter: ['OpenRouter', 'openai', 'https://openrouter.ai/api/v1', 'https://openrouter.ai/settings/keys', [['openrouter/free', 'Router model gratis', true], ['openrouter/auto', 'Router otomatis (berbayar)', true]]],
+    mistral: ['Mistral', 'openai', 'https://api.mistral.ai/v1', 'https://console.mistral.ai/api-keys', [['mistral-small-latest', 'Mistral Small terbaru', true], ['mistral-large-latest', 'Mistral Large terbaru', true]]] };
+  function aiDemo(n, d) {
+    var ok = function (data, pesan) { return { success: true, data: data === undefined ? null : data, message: pesan || '' }; }, fail = function (m) { return { success: false, data: null, message: m }; };
+    var daftar = JSON.parse(PROPS.AI_DEMO_LIST || 'null') || Object.keys(AI_DEMO).map(function (k, i) { var p = AI_DEMO[k]; return { id: 'AI-00' + (i + 1), penyedia: p[0], model: p[4][0][0], urutan: i + 1, aktif: true, jenis: p[1], endpoint: p[2], preset: k, batas: 'Mode demo' }; });
+    var simpanL = function () { PROPS.AI_DEMO_LIST = JSON.stringify(daftar); simpanTunda(); };
+    var p = daftar.filter(function (x) { return x.id === d.id; })[0];
+    var preset = {}; Object.keys(AI_DEMO).forEach(function (k) { var a = AI_DEMO[k]; preset[k] = { penyedia: a[0], jenis: a[1], endpoint: a[2], kunciUrl: a[3], batas: 'Cek di situs penyedia', model: a[4].map(function (m) { return { id: m[0], ket: m[1], gambar: m[2] }; }) }; });
+    if (n === 'ai.katalog') return ok({ kebutuhan: 'teks', urutan: Object.keys(AI_DEMO), preset: preset });
+    if (n === 'ai.list') return ok(daftar.map(function (x) { var k = PROPS['AI_KEY_' + x.id]; return Object.assign({}, x, { punyaKunci: !!k, kunci: k ? k.slice(0, 4) + '••••••' + k.slice(-3) : '', hariIni: 0, berhasil: 0, gagal: 0, rataMs: 0, errTerakhir: '', dingin: false, kunciUrl: (preset[x.preset] || {}).kunciUrl || '' }); }));
+    if (n === 'ai.model') return p ? ok({ id: p.id, penyedia: p.penyedia, model: p.model, kebutuhan: 'teks', rekomendasi: (preset[p.preset] || { model: [] }).model, langsung: null, diambil: '', galat: d.muat || d.segar ? 'Mode demo: daftar model langsung dari penyedia hanya tersedia di server.' : '' }) : fail('Penyedia tidak ditemukan.');
+    if (n === 'ai.kunci') { if (!p) return fail('Penyedia tidak ditemukan.'); var v = String(d.nilai || '').trim(); if (v === '__HAPUS__') delete PROPS['AI_KEY_' + p.id]; else { if (!v || /\s/.test(v)) return fail('Format kunci API tidak valid.'); PROPS['AI_KEY_' + p.id] = v; } simpanTunda(); return ok({ id: p.id, ada: !!PROPS['AI_KEY_' + p.id], samar: v.slice(0, 4) + '••••••' + v.slice(-3) }, 'Kunci API ' + p.penyedia + ' tersimpan (mode demo).'); }
+    if (n === 'ai.simpan') {
+      if (d.urutanIds) { daftar.sort(function (a, b) { return d.urutanIds.indexOf(a.id) - d.urutanIds.indexOf(b.id); }); daftar.forEach(function (x, i) { x.urutan = i + 1; }); simpanL(); return ok(null, 'Urutan prioritas disimpan.'); }
+      if (d.id && d.hanyaModel) { if (!p) return fail('Penyedia tidak ditemukan.'); p.model = String(d.model || '').trim(); simpanL(); return ok({ id: p.id, model: p.model }, p.penyedia + ' sekarang memakai ' + p.model + '.'); }
+      if (d.id && p) { p.aktif = d.aktif !== false; p.penyedia = d.penyedia || p.penyedia; p.model = d.model || p.model; simpanL(); return ok({ id: p.id }, 'Penyedia AI diperbarui.'); }
+      var baru = { id: 'AI-0' + (daftar.length + 10), penyedia: d.penyedia || 'Penyedia lain', model: d.model || 'model', urutan: daftar.length + 1, aktif: true, jenis: d.jenis === 'gemini' ? 'gemini' : 'openai', endpoint: d.endpoint || '', preset: d.preset || 'lain', batas: '' };
+      daftar.push(baru); simpanL(); return ok({ id: baru.id }, 'Penyedia AI ditambahkan.');
+    }
+    if (n === 'ai.hapus') { daftar = daftar.filter(function (x) { return x.id !== d.id; }); delete PROPS['AI_KEY_' + d.id]; simpanL(); return ok(null, 'Penyedia dihapus.'); }
+    if (n === 'ai.uji') return p && PROPS['AI_KEY_' + p.id] ? fail('Mode demo: uji koneksi AI hanya bisa dari server Apps Script (kunci tersimpan di peramban ini saja).') : fail('Kunci API belum diisi.');
+    return fail('Aksi tidak dikenal.');
+  }
   /* Foto demo tersimpan sebagai data URL; produk.list memakai id → kembalikan URL aslinya */
   function urlBerkas(id) { return BERKAS[id] || ''; }
 
@@ -95,7 +139,7 @@ var Demo = (function () {
   function isiAwal() {
     T = {}; IDX = {}; PROPS = { NOTIF_WA_AKTIF: '1', NOTIF_EMAIL_AKTIF: '1', OWNER_WA: '081234567890', OWNER_EMAIL: 'owner@contoh.id' }; BERKAS = {};
     Object.keys(CC.SKEMA).forEach(function (t) { T[t] = []; });
-    var now = new Date(), s = CC.seed(now);
+    var now = new Date(), s = CC.seed(now, { pengaturan: { ongkir: JSON.stringify(Object.assign(JSON.parse(CC.PENGATURAN_BAWAAN.ongkir[0]), { lat: '-6.5714', lng: '107.7587' })), app_url: '' } });
     Object.keys(s).forEach(function (t) { db.insert(t, s[t]); });
     var U = [['USR-OWNER', 'budi.owner', 'Budi Santoso', 'OWNER', 'owner123', '1234'], ['USR-SITI', 'siti.kasir', 'Siti Aminah', 'KASIR', 'kasir123'],
       ['USR-ANDI', 'andi.kasir', 'Andi Wijaya', 'KASIR', 'kasir123'], ['USR-HENDRA', 'hendra.gudang', 'Hendra', 'GUDANG', 'gudang123']];
@@ -155,7 +199,31 @@ var Demo = (function () {
       if (akhir[i] === 'Selesai') { panggil(siti, 'pesanan.status', { id: id, status: 'Dikemas', pembayaran: [{ metode: 'qris', nominal: tot }] }); panggil(siti, 'pesanan.status', { id: id, status: 'Selesai' }); }
       if (akhir[i] === 'Dibatalkan') panggil(owner, 'pesanan.status', { id: id, status: 'Dibatalkan', catatan: 'Pembeli membatalkan' });
     });
+    contohV11(now, siti, owner);
     tab('AntrianNotif').forEach(function (a) { a.status = 'Terkirim'; a.respon = 'Mode demo'; });
+  }
+  /* Data contoh modul v1.1: akun pelanggan, pesanan dengan bukti bayar, retur */
+  var BUKTI_DEMO = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><rect width="300" height="420" rx="18" fill="#fff"/><rect x="0" y="0" width="300" height="86" fill="#1F4D3F"/><text x="150" y="50" font-family="sans-serif" font-size="22" fill="#fff" text-anchor="middle">Transfer Berhasil</text><text x="150" y="150" font-family="sans-serif" font-size="15" fill="#555" text-anchor="middle">Nominal</text><text x="150" y="190" font-family="sans-serif" font-size="30" font-weight="bold" fill="#111" text-anchor="middle">CONTOH</text><text x="150" y="250" font-family="sans-serif" font-size="13" fill="#777" text-anchor="middle">Bukti bayar demo</text></svg>');
+  function contohV11(now, siti, owner) {
+    var budi = db.get('Pelanggan', 'PLG-0001'), salt = env.uuid();
+    db.update('Pelanggan', 'PLG-0001', { email: 'budi@contoh.id', akun_status: 'AKTIF', sandi_salt: salt, sandi_hash: env.hashSandi('pelanggan123', salt), akun_dibuat: fmt(new Date(now.getTime() - 20 * 864e5), 'yyyy-MM-dd HH:mm:ss'), akun_diputus: fmt(new Date(now.getTime() - 19 * 864e5), 'yyyy-MM-dd HH:mm:ss'), diputus_oleh: 'Budi Santoso' });
+    waktuPalsu = now.getTime() - 3 * 36e5;
+    CC.handle({ action: 'publik.daftar', payload: { nama: 'Rahmat Hidayat', no_hp: '081311112222', email: 'rahmat@contoh.id', alamat: 'Desa Tambakan, Jalancagak', sandi: 'rahasia123' } });
+    var tokBudi = CC.terbitkanToken({ id: 'PLG-0001', nama: budi.nama, peran: 'PELANGGAN' });
+    var buat = function (pl, tok) { var r = CC.handle({ action: 'publik.order', token: tok, payload: pl }); if (!r.ok && typeof console !== 'undefined') console.warn('[demo v1.1]', r.error.message); return r.ok ? r.data : null; };
+    waktuPalsu = now.getTime() - 2 * 36e5;
+    var o1 = buat({ items: [{ kode_produk: 'P-0002', satuan: 'Karung 50kg', qty: 2 }, { kode_produk: 'P-0006', satuan: 'Bungkus 5kg', qty: 2 }], pengiriman: 'antar', alamat_antar: 'Desa Sukamaju RT 02, Subang', lokasi: { lat: -6.5402, lng: 107.7851 }, metode: 'transfer', catatan: 'Kirim pagi ya' }, tokBudi);
+    if (o1) CC.handle({ action: 'publik.bukti', payload: { no: o1.no_pesanan, no_hp: '081234560001', bukti: BUKTI_DEMO } });
+    waktuPalsu = now.getTime() - 50 * 6e4;
+    buat({ pembeli: { nama: 'Agus Salim', no_hp: '085722223333', alamat: 'Kp. Cibeunying, Kasomalang' }, items: [{ kode_produk: 'P-0009', satuan: 'Botol 100ml', qty: 4 }], pengiriman: 'antar', alamat_antar: 'Kp. Cibeunying RT 01, Kasomalang, Subang', lokasi: { lat: -6.6105, lng: 107.7302 }, metode: 'qris' });
+    waktuPalsu = now.getTime() - 5 * 36e5;
+    var o3 = buat({ pembeli: { nama: 'Wati Lestari', no_hp: '081955554444' }, items: [{ kode_produk: 'P-0014', satuan: 'Unit', qty: 1 }, { kode_produk: 'P-0008', satuan: 'Sachet 10g', qty: 2 }], pengiriman: 'ambil', metode: 'dana' });
+    if (o3) { CC.handle({ action: 'publik.bukti', payload: { no: o3.no_pesanan, no_hp: '081955554444', bukti: BUKTI_DEMO } }); waktuPalsu += 18e5; panggil(siti, 'pesanan.status', { id: o3.no_pesanan, status: 'Dikemas' }); }
+    // retur contoh pada nota kemarin
+    waktuPalsu = now.getTime() - 26 * 36e5;
+    var kmr = fmt(new Date(now.getTime() - 864e5), 'yyyy-MM-dd'), t = tab('Transaksi').filter(function (x) { return x.tipe === 'offline' && x.status === 'Lunas' && String(x.tanggal).slice(0, 10) === kmr; })[0];
+    if (t) { var it = tab('Transaksi_Item').filter(function (i) { return i.no_nota === t.no_nota; })[0]; waktuPalsu = now.getTime() - 20 * 36e5; var ow = { id: 'USR-OWNER', nama: 'Budi Santoso', peran: 'OWNER' }; panggil(ow, 'shift.aktif', {}); var rr = panggil(ow, 'retur.simpan', { no_nota: t.no_nota, items: [{ id_item: it.id, qty: 1, kondisi: 'layak' }], alasan: 'Salah pilih ukuran', metode_refund: 'tunai' }); if (!rr.ok && typeof console !== 'undefined') console.warn('[demo retur]', rr.error.message); }
+    waktuPalsu = null;
   }
   function petaProduk() {
     var m = {}, sat = {}; tab('Satuan_Harga').forEach(function (s) { (sat[s.kode_produk] = sat[s.kode_produk] || []).push(s); });
@@ -166,10 +234,12 @@ var Demo = (function () {
     CC.env = env;
     try {
       var raw = typeof localStorage !== 'undefined' && localStorage.getItem(KUNCI);
-      if (raw) { var o = JSON.parse(raw); if (o.v === CC.versi && o.T && o.T.Produk) { T = o.T; PROPS = o.P || {}; BERKAS = o.B || {}; IDX = {}; return; } }
+      if (raw) { var o = JSON.parse(raw); if (o.v === CC.versi && o.T && o.T.Produk) { T = o.T; PROPS = o.P || {}; BERKAS = o.B || {}; IDX = {}; sapu(); return; } }
     } catch (e) { }
     isiAwal();
   }
+  function sapu() { try { CC.handle({ action: 'sistem.sapu', token: CC.terbitkanToken({ id: 'sistem', nama: 'Sistem', peran: 'SISTEM' }), payload: {} }); } catch (e) { } }
+  function bayarDemo(no) { PROPS['PGDEMO_DEMO-' + no] = 'PAID'; simpanTunda(); }
   function reset() { try { localStorage.removeItem(KUNCI); } catch (e) { } isiAwal(); }
 
   /* Panggilan API demo: latensi buatan 84–140 ms seperti GAS yang sudah hangat */
@@ -190,6 +260,6 @@ var Demo = (function () {
       }, lat);
     });
   }
-  return { muat: muat, reset: reset, api: api, env: env, urlBerkas: urlBerkas, _sha: function (s) { return b64url(sha256(utf8(s))); } };
+  return { muat: muat, reset: reset, api: api, env: env, urlBerkas: urlBerkas, bayarDemo: bayarDemo, _sha: function (s) { return b64url(sha256(utf8(s))); } };
 })();
 if (typeof module !== 'undefined') module.exports = Demo;

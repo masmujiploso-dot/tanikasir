@@ -10,6 +10,8 @@ var MENU = {
   stok: { label: 'Stok & Gudang', ikon: 'arsip', href: '#/stok' },
   laporan: { label: 'Laporan', ikon: 'grafik', href: '#/laporan' },
   shift: { label: 'Tutup Shift', ikon: 'kunciToko', href: '#/shift' },
+  retur: { label: 'Retur', ikon: 'urungkan', href: '#/retur' },
+  label: { label: 'Stiker Barcode', ikon: 'barcode', href: '#/label' },
   pengaturan: { label: 'Pengaturan', ikon: 'pengaturan', href: '#/pengaturan' },
   profil: { label: 'Profil', ikon: 'profil', href: '#/profil' }
 };
@@ -138,7 +140,7 @@ var App = {
     Data.prefetch(m.slice(0, 5).reduce(function (a, id) { var d = Halaman[id]; return d && d.muat ? a.concat(d.muat({})) : a; }, []));
     setTimeout(function () { App.toastLime(); }, 900);
   },
-  keluar: function () { clearTimeout(this.polling); Sesi.hapus(); this.shellUntuk = null; location.hash = '#/masuk'; },
+  keluar: function () { clearTimeout(this.polling); Sesi.hapus(); this.shellUntuk = null; location.hash = '#/staf'; },
   mulai: function () {
     var self = this;
     document.addEventListener('pointerdown', function () { self.terakhirAktif = Date.now(); }, { passive: true });
@@ -148,11 +150,11 @@ var App = {
     });
     window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); self.installPrompt = e; });
     if ('serviceWorker' in navigator && location.protocol === 'https:') window.addEventListener('load', function () { navigator.serviceWorker.register('./sw.js').catch(function () { }); });
-    var siapDemo = DEMO ? muatSkrip(['js/logika.js?v=' + (CFG.VERSI || ''), 'js/demo.js?v=' + (CFG.VERSI || '')]).then(function () { Demo.muat(); }) : Promise.resolve();
+    var siapDemo = DEMO ? muatSkrip(['js/logika.js?v=' + (CFG.VERSI || ''), 'js/logika-plus.js?v=' + (CFG.VERSI || ''), 'js/demo.js?v=' + (CFG.VERSI || '')]).then(function () { Demo.muat(); }) : Promise.resolve();
     siapDemo.then(function () {
       var r = Router.parse(), def = Halaman[r.id];
       if (def && def.publik) { if (Sesi.muat()) { var b0 = Sesi.bootTersimpan(); if (b0) Sesi.terapkanBoot(b0); } return Router.tampilkan(); }
-      if (!Sesi.muat()) { location.replace('#/masuk'); return Router.tampilkan(); }
+      if (!Sesi.muat()) { location.replace(r.id ? '#/staf' : '#/masuk'); return Router.tampilkan(); }
       var bootLama = Sesi.bootTersimpan();
       if (bootLama) {                                               // F5 tanpa menunggu: gambar dari boot tersimpan, segarkan diam-diam
         Sesi.terapkanBoot(bootLama); Data.pulihkanSesi(); Keranjang.muat(); Router.tampilkan(); self.setelahMasuk();
